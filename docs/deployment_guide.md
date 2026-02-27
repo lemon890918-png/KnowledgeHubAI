@@ -34,7 +34,7 @@ cp config/.env.example config/.env
 # 编辑配置文件（关键配置项）
 nano config/.env
 
-# 必须配置的AI模型API密钥（至少配置一个）
+# 配置的AI模型API密钥（如果不配置，默认使用mockLLM）
 DASHSCOPE_API_KEY=sk-your-qwen-api-key-here    # 阿里云Qwen模型
 OPENAI_API_KEY=sk-your-openai-api-key-here     # OpenAI模型
 GOOGLE_API_KEY=your-google-api-key-here        # Google Gemini模型
