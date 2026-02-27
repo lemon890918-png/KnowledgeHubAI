@@ -120,15 +120,22 @@ def run_server():
     
     app = create_app()
     
+    # 移除workers参数以避免启动问题
     uvicorn.run(
         app,
         host=settings.api.host,
         port=settings.api.port,
-        workers=settings.api.workers,
         log_level=settings.app.log_level.lower(),
         timeout_keep_alive=settings.api.timeout
     )
 
 
+# 导出FastAPI应用实例
+__all__ = ['app']
+
 if __name__ == "__main__":
     run_server()
+
+# 全局FastAPI应用实例
+app = create_app()
+

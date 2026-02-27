@@ -19,12 +19,27 @@ class LLMProviderManager:
         self._load_providers()
     
     def _load_providers(self) -> None:
-        """加载配置中的LLM提供者"""
+        """加载配置中的LLM提供者 - 根据API密钥自动选择提供者"""
         settings = get_settings()
         llm_config = settings.models.llm
         
-        provider_name = llm_config.get('provider', 'mock')
-        provider_configs = llm_config.get(provider_name, {})
+        # 智能选择提供者：检查API密钥配置
+        provider_name = self._determine_provider(llm_config)
+        provider_configs = llm_config.get(provider_name, {}).copy()  # 创建副本以避免修改原始配置
+        
+        # 为需要API密钥的提供者注入API密钥
+        if provider_name == 'qwen':
+            import os
+            provider_configs['api_key'] = os.environ.get('DASHSCOPE_API_KEY')
+        elif provider_name == 'openai':
+            import os
+            provider_configs['api_key'] = os.environ.get('OPENAI_API_KEY')
+        elif provider_name == 'gemini':
+            import os
+            provider_configs['api_key'] = os.environ.get('GOOGLE_API_KEY')
+        elif provider_name == 'claude':
+            import os
+            provider_configs['api_key'] = os.environ.get('ANTHROPIC_API_KEY')
         
         try:
             # 创建提供者配置
@@ -43,7 +58,66 @@ class LLMProviderManager:
             
         except Exception as e:
             logger.error(f"Failed to load LLM provider {provider_name}: {e}")
-            raise ProviderInitializationError(f"LLM provider initialization failed: {e}")
+            # 如果首选提供者加载失败，回退到mock
+            if provider_name != 'mock':
+                logger.info("Falling back to mock provider")
+                self._load_mock_provider()
+            else:
+                raise ProviderInitializationError(f"LLM provider initialization failed: {e}")
+    
+    def _determine_provider(self, llm_config: dict) -> str:
+        """根据配置和API密钥智能确定提供者"""
+        import os
+        
+        # 首先检查配置文件中明确指定的提供者
+        configured_provider = llm_config.get('provider', 'mock')
+        
+        # 如果配置的是mock提供者，直接使用
+        if configured_provider == 'mock':
+            logger.info("Using configured mock provider")
+            return 'mock'
+        
+        # 检查该提供者是否需要API密钥
+        api_key_requirements = {
+            'qwen': 'DASHSCOPE_API_KEY',
+            'openai': 'OPENAI_API_KEY',
+            'gemini': 'GOOGLE_API_KEY',
+            'claude': 'ANTHROPIC_API_KEY'
+        }
+        
+        required_env_var = api_key_requirements.get(configured_provider)
+        if required_env_var:
+            api_key = os.environ.get(required_env_var)
+            if api_key and api_key.strip() and not api_key.startswith('your-'):
+                logger.info(f"Using configured provider {configured_provider} with valid API key")
+                return configured_provider
+            else:
+                logger.warning(f"Configured provider {configured_provider} requires {required_env_var} but it's not properly set, falling back to mock")
+                return 'mock'
+        
+        # 对于不需要API密钥的提供者（如果有的话）
+        logger.info(f"Using configured provider {configured_provider}")
+        return configured_provider
+    
+    def _load_mock_provider(self) -> None:
+        """加载Mock提供者作为后备方案"""
+        try:
+            from .base import ProviderConfig, ProviderType
+            config = ProviderConfig(
+                provider_name='mock',
+                provider_type=ProviderType.LLM,
+                config={}
+            )
+            
+            provider = ProviderFactory.create('mock', config)
+            self._providers['mock'] = provider
+            self._default_provider = 'mock'
+            
+            logger.info("Loaded fallback mock provider")
+            
+        except Exception as e:
+            logger.error(f"Failed to load mock provider: {e}")
+            raise ProviderInitializationError(f"Fallback provider initialization failed: {e}")
     
     async def get_provider(self, provider_name: Optional[str] = None) -> BaseLLMProvider:
         """获取LLM提供者实例"""
@@ -118,6 +192,20 @@ class LLMProviderManager:
     def get_available_providers(self) -> list:
         """获取可用的提供者列表"""
         return list(self._providers.keys())
+    
+    def get_current_provider_info(self) -> dict:
+        """获取当前使用的提供者信息"""
+        if not self._default_provider:
+            return {"provider": "none", "status": "not_initialized"}
+        
+        provider = self._providers.get(self._default_provider)
+        if provider:
+            info = provider.get_provider_info()
+            info["status"] = "initialized" if provider.is_initialized else "not_initialized"
+            info["is_default"] = True
+            return info
+        
+        return {"provider": self._default_provider, "status": "error"}
     
     async def cleanup(self) -> None:
         """清理所有提供者"""

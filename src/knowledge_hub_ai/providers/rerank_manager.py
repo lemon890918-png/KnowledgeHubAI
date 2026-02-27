@@ -23,8 +23,14 @@ class RerankProviderManager:
         settings = get_settings()
         rerank_config = settings.models.rerank
         
-        provider_name = 'sentence_transformers'
-        provider_configs = rerank_config.get(provider_name, {})
+        # 从配置中获取提供者名称
+        provider_name = rerank_config.get('provider', 'sentence_transformers')
+        
+        # 特殊处理：如果配置的是sentence_transformers，实际应该使用sentence_transformers_rerank
+        if provider_name == 'sentence_transformers':
+            provider_name = 'sentence_transformers_rerank'
+            
+        provider_configs = rerank_config.get(provider_name.replace('_rerank', ''), {})
         
         try:
             # 创建提供者配置
@@ -43,7 +49,28 @@ class RerankProviderManager:
             
         except Exception as e:
             logger.error(f"Failed to load Rerank provider {provider_name}: {e}")
-            raise ProviderInitializationError(f"Rerank provider initialization failed: {e}")
+            # 回退到sentence_transformers_rerank提供者
+            self._load_fallback_provider()
+            
+    def _load_fallback_provider(self) -> None:
+        """加载回退提供者（SentenceTransformer交叉编码器）"""
+        try:
+            from .base import ProviderConfig, ProviderType
+            config = ProviderConfig(
+                provider_name='sentence_transformers_rerank',
+                provider_type=ProviderType.RERANK,
+                config={'model_name': 'cross-encoder/ms-marco-MiniLM-L-6-v2'}
+            )
+            
+            provider = ProviderFactory.create('sentence_transformers_rerank', config)
+            self._providers['sentence_transformers_rerank'] = provider
+            self._default_provider = 'sentence_transformers_rerank'
+            
+            logger.info("Loaded fallback SentenceTransformer rerank provider")
+            
+        except Exception as e:
+            logger.error(f"Failed to load fallback rerank provider: {e}")
+            raise ProviderInitializationError(f"Fallback rerank provider initialization failed: {e}")
     
     async def get_provider(self, provider_name: Optional[str] = None) -> BaseRerankProvider:
         """获取Rerank提供者实例"""

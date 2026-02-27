@@ -69,29 +69,53 @@ class KnowledgeHubAI:
                 **kwargs
             }
             
+            # 运行工作流 - 使用序列化方式避免并发更新问题
+            # 过滤掉RAGState不接受的字段
+            valid_fields = {field.name for field in RAGState.__dataclass_fields__.values()}
+            filtered_initial_state = {k: v for k, v in initial_state.items() if k in valid_fields}
+            
+            # 创建初始状态对象
+            state_obj = RAGState(**filtered_initial_state)
+            
+            # 编译工作流
+            app = self.workflow.workflow.compile(checkpointer=self.workflow.checkpointer)
+            
+            # 添加必要的配置键以满足checkpointer要求
+            config = {
+                "configurable": {
+                    "thread_id": "ask_thread",
+                    "checkpoint_ns": "qa_workflow",
+                    "checkpoint_id": None
+                }
+            }
+            
             # 运行工作流
-            final_state = await self.workflow.run(initial_state)
+            final_state_dict = await app.ainvoke(state_obj.to_dict(), config=config)
+            final_state = RAGState.from_dict(final_state_dict)
             
             # 处理流式响应
             if stream and final_state.stream_generator:
-                return {
+                def safe_float(x): return float(x) if hasattr(x, "__float__") else x
+            return {
                     "stream": True,
                     "generator": final_state.stream_generator,
                     "sources": final_state.answer_sources,
-                    "confidence": final_state.answer_confidence
+                    "confidence": float(final_state.answer_confidence) if hasattr(final_state.answer_confidence, "__float__") else final_state.answer_confidence
                 }
             
             # 返回普通响应
+            def safe_float(x): return float(x) if hasattr(x, "__float__") else x
             return {
                 "answer": final_state.answer,
                 "sources": final_state.answer_sources,
-                "confidence": final_state.answer_confidence,
-                "usage": final_state.usage_stats,
+                "confidence": float(final_state.answer_confidence) if hasattr(final_state.answer_confidence, "__float__") else final_state.answer_confidence,
+                "usage": {k: safe_float(v) for k, v in final_state.usage_stats.items()} if final_state.usage_stats else {},
                 "execution_time": final_state.node_timestamps
             }
             
         except Exception as e:
             logger.error(f"Error in ask operation: {e}")
+            def safe_float(x): return float(x) if hasattr(x, "__float__") else x
             return {
                 "error": str(e),
                 "answer": "抱歉，处理您的问题时出现了错误。",
@@ -120,16 +144,39 @@ class KnowledgeHubAI:
                 **kwargs
             }
             
-            # 运行文档处理工作流
-            final_state = await self.workflow.run(initial_state)
+            # 运行文档处理工作流 - 使用序列化方式避免并发更新问题
+            # 过滤掉RAGState不接受的字段
+            valid_fields = {field.name for field in RAGState.__dataclass_fields__.values()}
+            filtered_initial_state = {k: v for k, v in initial_state.items() if k in valid_fields}
+            
+            # 创建初始状态对象
+            state_obj = RAGState(**filtered_initial_state)
+            
+            # 编译工作流
+            app = self.workflow.workflow.compile(checkpointer=self.workflow.checkpointer)
+            
+            # 添加必要的配置键以满足checkpointer要求
+            config = {
+                "configurable": {
+                    "thread_id": "upload_thread",
+                    "checkpoint_ns": "document_upload",
+                    "checkpoint_id": None
+                }
+            }
+            
+            # 运行工作流
+            final_state_dict = await app.ainvoke(state_obj.to_dict(), config=config)
+            final_state = RAGState.from_dict(final_state_dict)
             
             if final_state.error:
-                return {
+                def safe_float(x): return float(x) if hasattr(x, "__float__") else x
+            return {
                     "success": False,
                     "error": final_state.error,
                     "processed_documents": len(final_state.parsed_documents)
                 }
             
+            def safe_float(x): return float(x) if hasattr(x, "__float__") else x
             return {
                 "success": True,
                 "processed_documents": len(final_state.parsed_documents),
@@ -142,6 +189,7 @@ class KnowledgeHubAI:
             
         except Exception as e:
             logger.error(f"Error in document upload: {e}")
+            def safe_float(x): return float(x) if hasattr(x, "__float__") else x
             return {
                 "success": False,
                 "error": str(e),

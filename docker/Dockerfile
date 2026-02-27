@@ -3,9 +3,9 @@ FROM python:3.12-slim
 # 设置工作目录
 WORKDIR /app
 
-# 安装系统依赖
+# 安装基础系统依赖
 RUN apt-get update && apt-get install -y \
-    postgresql-client \
+    wget \
     && rm -rf /var/lib/apt/lists/*
 
 # 复制依赖文件
@@ -25,11 +25,16 @@ COPY src/ ./src/
 COPY config/ ./config/
 
 # 创建必要的目录
-RUN mkdir -p ./data/uploads ./data/vectors ./data/documents ./data/chroma ./logs ./models
+RUN mkdir -p ./data/uploads ./data/vectors ./data/documents ./data/chroma ./logs ./models ./.cache/huggingface
 
 # 创建非root用户
 RUN groupadd -r appuser && useradd -r -g appuser appuser
 RUN chown -R appuser:appuser /app
+
+# 创建并设置模型缓存目录权限
+RUN mkdir -p /home/appuser/.cache/huggingface
+RUN chown -R appuser:appuser /home/appuser/.cache
+
 USER appuser
 
 # 暴露端口
@@ -37,7 +42,7 @@ EXPOSE 8000
 
 # 健康检查
 HEALTHCHECK --interval=30s --timeout=30s --start-period=5s --retries=3 \
-    CMD curl -f http://localhost:8000/api/v1/health || exit 1
+    CMD wget -qO- http://localhost:8000/api/v1/health >/dev/null 2>&1 || exit 1
 
 # 启动命令
 CMD ["python", "-m", "src.knowledge_hub_ai.api.app"]

@@ -18,6 +18,13 @@ services:
       - ELASTICSEARCH_USER=elastic
       - ELASTICSEARCH_PASSWORD=elastic_password
       - VECTOR_STORE_PROVIDER=chroma  # 默认使用chroma
+      # 多模型API密钥配置
+      - DASHSCOPE_API_KEY=${DASHSCOPE_API_KEY}
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - GOOGLE_API_KEY=${GOOGLE_API_KEY}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      # HuggingFace模型缓存配置
+      - HF_HOME=/app/.cache/huggingface
       # 检索配置
       - RETRIEVAL_TOP_K=5
       - RETRIEVAL_SIMILARITY_THRESHOLD=0.3
@@ -29,7 +36,8 @@ services:
       - ./data:/app/data
       - ./logs:/app/logs
       - ./models:/app/models
-    command: ["python", "-m", "src.knowledge_hub_ai.api.simple_app"]
+      - ../src:/app/src
+    command: ["python", "-m", "src.knowledge_hub_ai.api.app"]
     restart: unless-stopped
     networks:
       - knowledgehub-network

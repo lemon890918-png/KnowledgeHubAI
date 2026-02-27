@@ -69,6 +69,10 @@ class QwenProvider(BaseLLMProvider):
         if not self.is_initialized:
             await self.initialize()
         
+        # 调试日志
+        logger.info(f"Qwen generate called with prompt length: {len(prompt)}")
+        logger.info(f"Current dashscope api_key: {getattr(dashscope, 'api_key', 'NOT_SET')}[:10]...")
+        
         try:
             # 构建消息
             messages = []
@@ -93,7 +97,12 @@ class QwenProvider(BaseLLMProvider):
             logger.debug(f"Calling Qwen API with model: {model}")
             
             # 调用API
+            logger.info(f"Calling Qwen API with params: model={params.get('model')}, temperature={params.get('temperature')}")
             response = Generation.call(**params)
+            
+            logger.info(f"Qwen API response status: {response.status_code}")
+            if hasattr(response, 'message'):
+                logger.info(f"Qwen API response message: {response.message}")
             
             if response.status_code != 200:
                 raise ModelError(f"Qwen API error: {response.message}")
@@ -117,10 +126,10 @@ class QwenProvider(BaseLLMProvider):
         except dashscope.common.error.AuthenticationError as e:
             logger.error(f"Qwen authentication error: {e}")
             raise ModelError(f"Invalid Qwen API key: {e}")
-        except dashscope.common.error.RateLimitError as e:
-            logger.warning(f"Qwen rate limit exceeded: {e}")
-            raise RateLimitError(f"Qwen rate limit exceeded: {e}")
-        except dashscope.common.error.TimeoutError as e:
+        except dashscope.common.error.RequestFailure as e:
+            logger.warning(f"Qwen request failure: {e}")
+            raise RateLimitError(f"Qwen request failed: {e}")
+        except dashscope.common.error.TimeoutException as e:
             logger.error(f"Qwen timeout error: {e}")
             raise TimeoutError(f"Qwen request timeout: {e}")
         except Exception as e:

@@ -8,6 +8,9 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+# 延迟导入解析器以避免循环导入
+# 解析器将在需要时动态导入
+
 
 @dataclass
 class DocumentChunk:
@@ -137,3 +140,79 @@ class DocumentParserFactory:
     def get_supported_extensions(cls) -> List[str]:
         """获取所有支持的扩展名"""
         return list(cls._parsers.keys())
+
+# 延迟注册解析器 - 在首次使用时动态注册
+# 这样可以避免循环导入问题
+
+# 解析器注册状态
+_parser_registered = False
+
+# 为DocumentParserFactory类添加方法
+def _ensure_parsers_registered_factory():
+    """确保解析器已注册"""
+    global _parser_registered
+    if not _parser_registered:
+        registered_count = 0
+        failed_imports = []
+        
+        # 逐一尝试导入和注册各个解析器
+        try:
+            from .pdf_parser import PDFParser
+            DocumentParserFactory.register(['.pdf'], PDFParser)
+            registered_count += 1
+            logger.info("PDF parser registered successfully")
+        except ImportError as e:
+            failed_imports.append(f"PDF: {e}")
+        
+        try:
+            from .word_parser import WordParser
+            DocumentParserFactory.register(['.docx'], WordParser)
+            registered_count += 1
+            logger.info("Word parser registered successfully")
+        except ImportError as e:
+            failed_imports.append(f"Word: {e}")
+        
+        try:
+            from .ppt_parser import PPTParser
+            DocumentParserFactory.register(['.pptx'], PPTParser)
+            registered_count += 1
+            logger.info("PPT parser registered successfully")
+        except ImportError as e:
+            failed_imports.append(f"PPT: {e}")
+        
+        try:
+            from .excel_parser import ExcelParser
+            DocumentParserFactory.register(['.xlsx'], ExcelParser)
+            registered_count += 1
+            logger.info("Excel parser registered successfully")
+        except ImportError as e:
+            failed_imports.append(f"Excel: {e}")
+        
+        try:
+            from .txt_parser import TXTParser
+            DocumentParserFactory.register(['.txt'], TXTParser)
+            registered_count += 1
+            logger.info("TXT parser registered successfully")
+        except ImportError as e:
+            failed_imports.append(f"TXT: {e}")
+        
+        _parser_registered = True
+        
+        if registered_count > 0:
+            logger.info(f"Document parsers registration completed: {registered_count} parsers registered")
+            if failed_imports:
+                logger.warning(f"Some parsers failed to register: {', '.join(failed_imports)}")
+        else:
+            logger.error("No document parsers could be registered!")
+
+# 保存原始方法
+_original_get_parser = DocumentParserFactory.get_parser
+
+def get_parser_with_registration(file_extension: str) -> Optional[BaseDocumentParser]:
+    """获取解析器并确保已注册"""
+    _ensure_parsers_registered_factory()
+    return _original_get_parser(file_extension)
+
+# 替换原有方法
+DocumentParserFactory.get_parser = get_parser_with_registration
+DocumentParserFactory._ensure_parsers_registered = _ensure_parsers_registered_factory

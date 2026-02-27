@@ -22,17 +22,17 @@ api:
 # 数据库配置
 database:
   postgresql:
-    host: "localhost"
+    host: "postgres"
     port: 5432
     database: "knowledge_hub"
     username: "postgres"
-    password: "postgres"
+    password: "postgres_password"
     pool_size: 20
     max_overflow: 10
   
   elasticsearch:
     hosts:
-      - "http://localhost:9200"
+      - "http://elasticsearch:9200"
     username: "elastic"
     password: "changeme"
     timeout: 30
@@ -58,9 +58,9 @@ models:
       api_key: "${QWEN_API_KEY}"
       base_url: "https://dashscope.aliyuncs.com/api/v1"
       models:
-        flash: "qwen3.5-flash"    # 简单问题模型
+        flash: "qwen-flash"    # 简单问题模型
         max: "qwen3-max"          # 复杂问题模型
-      default_model: "qwen3.5-flash"
+      default_model: "qwen-flash"
       temperature: 0.7
       max_tokens: 2048
     
@@ -103,7 +103,7 @@ models:
     batch_size: 32
 
   rerank:
-    provider: "cohere"  # cohere 或 sentence_transformers
+    provider: "sentence_transformers"  # cohere 或 sentence_transformers
     cohere:
       api_key: "${COHERE_API_KEY}"
       model_name: "rerank-multilingual-v2.0"
@@ -168,7 +168,7 @@ monitoring:
     level: "INFO"
     format: "json"
     file_path: "./logs/app.log"
-    rotation: "daily"
+    rotation: "D"
     retention_days: 30
 
 # 缓存配置

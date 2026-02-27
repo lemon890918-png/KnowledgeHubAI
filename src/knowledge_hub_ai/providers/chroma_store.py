@@ -9,6 +9,7 @@ import logging
 from .base import BaseVectorStore, VectorDocument, SearchResult, ProviderConfig, ProviderType
 from ..utils.exceptions import VectorStoreError
 from ..config.settings import get_settings
+from .embedding_manager import get_embedding_manager
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +68,8 @@ class ChromaStore(BaseVectorStore):
         
         try:
             # 获取embedding维度
-            embedding_dim = get_settings().models.embedding.dimension
+            embedding_manager = get_embedding_manager()
+            embedding_dim = embedding_manager.get_dimension()
             
             # 创建或获取集合
             collection = self.client.get_or_create_collection(
@@ -160,7 +162,7 @@ class ChromaStore(BaseVectorStore):
             # 执行搜索
             results = collection.query(
                 query_embeddings=[query_embedding],
-                n_results=top_k,
+                n_results=int(top_k),
                 include=["documents", "metadatas", "distances"]
             )
             

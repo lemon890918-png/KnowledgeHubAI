@@ -34,15 +34,37 @@ cp config/.env.example config/.env
 # 编辑配置文件（关键配置项）
 nano config/.env
 
-# 必须配置的API密钥
-QWEN_API_KEY=sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-OPENAI_API_KEY=sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+# 必须配置的AI模型API密钥（至少配置一个）
+DASHSCOPE_API_KEY=sk-your-qwen-api-key-here    # 阿里云Qwen模型
+OPENAI_API_KEY=sk-your-openai-api-key-here     # OpenAI模型
+GOOGLE_API_KEY=your-google-api-key-here        # Google Gemini模型
+ANTHROPIC_API_KEY=your-anthropic-api-key-here  # Anthropic Claude模型
+
+# 数据库配置
+POSTGRES_HOST=postgres
+POSTGRES_PORT=5432
+POSTGRES_DB=knowledge_hub
+POSTGRES_USER=postgres
+POSTGRES_PASSWORD=postgres_password
+
+# Elasticsearch配置
+ELASTICSEARCH_HOST=http://elasticsearch:9200
+ELASTICSEARCH_USER=elastic
+ELASTICSEARCH_PASSWORD=elastic_password
 
 # 可选配置（使用默认值即可）
 VECTOR_STORE_PROVIDER=chroma  # 或 pgvector
-ELASTICSEARCH_HOST=http://elasticsearch:9200
 LOG_LEVEL=INFO
 ```
+
+**重要提示**：
+- 至少配置一个AI模型的API密钥才能使用问答功能
+- 如果不配置API密钥，系统将使用Mock模式（仅用于测试）
+- 获取API密钥的官方渠道：
+  - Qwen: 阿里云DashScope控制台
+  - OpenAI: OpenAI平台
+  - Gemini: Google AI Studio
+  - Claude: Anthropic控制台
 
 #### 第四步：构建和部署
 ```bash
@@ -87,40 +109,67 @@ docker compose ps
 ```bash
 # 创建测试文档
 cat > test_document.txt << EOF
-公司年假制度规定：
-1. 工作满1年不满10年的员工，年休假5天
-2. 工作满10年不满20年的员工，年休假10天  
-3. 工作满20年的员工，年休假15天
+这是一个测试文档。
+
+系统说明部分：
+README中需要说明的内容包括系统架构设计、部署指南、API接口文档、配置说明和使用教程。
+
+核心功能：
+系统提供了文档上传和处理、智能问答、知识检索、向量存储等功能。
+
+技术栈：
+主要技术包括Python 3.12、LangGraph、LlamaIndex、FastAPI、Docker等。
 EOF
 
-# 上传文档
-curl -X POST "http://localhost:8000/upload" \
-  -H "Content-Type: multipart/form-data" \
+# 上传文档到知识库
+curl -X POST "http://localhost:8000/api/v1/upload" \
   -F "files=@test_document.txt" \
-  -F "collection_name=test_collection" \
+  -F "collection_name=test_collection"
+
+# 上传多个文档示例
+curl -X POST "http://localhost:8000/api/v1/upload" \
+  -F "files=@doc1.txt" \
+  -F "files=@doc2.md" \
+  -F "collection_name=my_collection" \
   -F "is_faq=false"
 ```
 
 ### 智能问答测试
 ```bash
 # 基础问答
-curl -X POST "http://localhost:8000/ask" \
+curl -X POST "http://localhost:8000/api/v1/ask" \
   -H "Content-Type: application/json" \
   -d '{
-    "question": "年假有多少天？",
+    "question": "README中需要说明什么内容？",
     "collection_name": "test_collection"
-  }' | jq '.'
+  }'
 
-# 带Metadata过滤的问答
-curl -X POST "http://localhost:8000/ask" \
+# 带会话ID的问答
+curl -X POST "http://localhost:8000/api/v1/ask" \
   -H "Content-Type: application/json" \
   -d '{
-    "question": "年假制度是什么？",
+    "question": "系统的核心功能有哪些？",
     "collection_name": "test_collection",
-    "metadata_filter": {
-      "department": "HR"
-    }
-  }' | jq '.'
+    "session_id": "session_123"
+  }'
+
+# 查询特定文档集合
+curl -X POST "http://localhost:8000/api/v1/ask" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "question": "使用的技术栈是什么？",
+    "collection_name": "my_collection"
+  }'
+```
+
+### 系统健康检查
+```bash
+# 健康状态检查
+curl -X GET "http://localhost:8000/api/v1/health"
+
+# API文档访问
+# 浏览器打开: http://localhost:8000/docs
+# OpenAPI规范: http://localhost:8000/openapi.json
 ```
 
 ## ⚙️ 常用管理命令
@@ -198,32 +247,107 @@ docker compose exec api ping elasticsearch
 
 ## API使用示例
 
-### 文档上传
+### 文档上传接口
 ```bash
-curl -X POST "http://localhost:8000/upload" \
-  -H "Content-Type: multipart/form-data" \
-  -F "files=@document.pdf" \
-  -F "collection_name=test_collection" \
+# 单文件上传
+curl -X POST "http://localhost:8000/api/v1/upload" \
+  -F "files=@document.txt" \
+  -F "collection_name=my_collection"
+
+# 多文件上传
+curl -X POST "http://localhost:8000/api/v1/upload" \
+  -F "files=@doc1.txt" \
+  -F "files=@doc2.md" \
+  -F "files=@doc3.pdf" \
+  -F "collection_name=document_library" \
   -F "is_faq=false"
+
+# FAQ文档上传
+curl -X POST "http://localhost:8000/api/v1/upload" \
+  -F "files=@faq_document.txt" \
+  -F "collection_name=faq_collection" \
+  -F "is_faq=true"
 ```
 
-### 智能问答
+### 智能问答接口
 ```bash
-curl -X POST "http://localhost:8000/ask" \
-  -H "Content-Type: application/json" \
-  -d '{"question": "公司年假制度是什么？", "collection_name": "test_collection"}'
-```
-
-### 带Metadata过滤的问答
-```bash
-curl -X POST "http://localhost:8000/ask" \
+# 基础问答
+curl -X POST "http://localhost:8000/api/v1/ask" \
   -H "Content-Type: application/json" \
   -d '{
-    "question": "年假制度是什么？",
-    "collection_name": "test_collection",
-    "metadata_filter": {
-      "department": "HR",
-      "document_type": "policy"
-    }
+    "question": "系统的主要功能是什么？",
+    "collection_name": "default"
   }'
+
+# 带会话上下文的问答
+curl -X POST "http://localhost:8000/api/v1/ask" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "question": "能详细介绍一下技术架构吗？",
+    "collection_name": "technical_docs",
+    "session_id": "user_session_456"
+  }'
+
+# 复杂问题查询
+curl -X POST "http://localhost:8000/api/v1/ask" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "question": "README文档中提到的部署步骤有哪些？",
+    "collection_name": "documentation"
+  }'
+```
+
+### 系统管理接口
+```bash
+# 健康检查
+curl -X GET "http://localhost:8000/api/v1/health"
+
+# 获取可用模型提供者
+curl -X GET "http://localhost:8000/api/v1/providers"
+
+# 查看文档集合列表
+curl -X GET "http://localhost:8000/api/v1/collections"
+```
+
+### 响应示例
+
+**文档上传成功响应：**
+```json
+{
+  "success": true,
+  "processed_documents": 1,
+  "document_chunks": 3,
+  "collection_name": "test_collection",
+  "is_faq": false,
+  "storage_location": "vector_store",
+  "error": null
+}
+```
+
+**问答接口响应：**
+```json
+{
+  "answer": "README中需要说明系统架构设计、部署指南、API接口文档、配置说明和使用教程等内容。",
+  "sources": [
+    {
+      "document_id": "doc_abc123",
+      "chunk_id": "doc_abc123_chunk_0",
+      "content_preview": "README中需要说明的内容包括系统架构设计、部署指南、API接口文档...",
+      "highlighted_content": "README中需要说明的内容包括系统架构设计、部署指南、API接口文档...",
+      "relevance_score": 0.95,
+      "rank": 1,
+      "highlight_positions": [[0, 6], [15, 21]]
+    }
+  ],
+  "confidence": 0.9,
+  "usage": {
+    "prompt_tokens": 85,
+    "completion_tokens": 42,
+    "total_tokens": 127
+  },
+  "execution_time": {
+    "total": 2.3
+  },
+  "error": null
+}
 ```

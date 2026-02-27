@@ -35,6 +35,8 @@ class RAGState:
     # 文档处理结果
     parsed_documents: List[Dict[str, Any]] = field(default_factory=list)
     document_chunks: List[Dict[str, Any]] = field(default_factory=list)
+    faq_pairs: List[Dict[str, Any]] = field(default_factory=list)  # FAQ问答对
+    is_faq: bool = False  # 是否为FAQ文档
     
     # 检索结果
     retrieved_documents: List[Dict[str, Any]] = field(default_factory=list)
@@ -76,7 +78,24 @@ class RAGState:
     config: Dict[str, Any] = field(default_factory=dict)
     
     def to_dict(self) -> Dict[str, Any]:
-        """转换为字典格式"""
+        """转换为字典格式，处理numpy类型"""
+        import numpy as np
+        
+        def convert_numpy(obj):
+            """递归转换numpy类型为Python原生类型"""
+            if isinstance(obj, np.ndarray):
+                return obj.tolist()
+            elif isinstance(obj, np.integer):
+                return int(obj)
+            elif isinstance(obj, np.floating):
+                return float(obj)
+            elif isinstance(obj, dict):
+                return {k: convert_numpy(v) for k, v in obj.items()}
+            elif isinstance(obj, (list, tuple)):
+                return [convert_numpy(item) for item in obj]
+            else:
+                return obj
+        
         result = {}
         for key, value in self.__dict__.items():
             if isinstance(value, Enum):
@@ -84,10 +103,13 @@ class RAGState:
             elif hasattr(value, 'to_dict'):
                 result[key] = value.to_dict()
             else:
-                result[key] = value
+                result[key] = convert_numpy(value)
         return result
     
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'RAGState':
         """从字典创建实例"""
-        return cls(**data)
+        # 只传递RAGState类定义中存在的字段
+        valid_fields = {field.name for field in cls.__dataclass_fields__.values()}
+        filtered_data = {k: v for k, v in data.items() if k in valid_fields}
+        return cls(**filtered_data)

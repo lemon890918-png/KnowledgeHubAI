@@ -35,6 +35,7 @@ class RAGWorkflow:
         # 添加节点
         workflow.add_node("classify_question", self._classify_question_node)
         workflow.add_node("parse_documents", self._parse_documents_node)
+        workflow.add_node("process_documents", self._process_documents_node)  # 新增：文档处理节点
         workflow.add_node("retrieve_documents", self._retrieve_documents_node)
         workflow.add_node("filter_relevance", self._filter_relevance_node)
         workflow.add_node("rerank_documents", self._rerank_documents_node)
@@ -45,24 +46,24 @@ class RAGWorkflow:
         # 设置入口点
         workflow.set_entry_point("classify_question")
         
-        # 添加边
-        workflow.add_edge("classify_question", "retrieve_documents")
-        workflow.add_edge("parse_documents", "retrieve_documents")
+        # 添加条件边（根据是否有上传文件决定路径）
+        workflow.add_conditional_edges(
+            "classify_question",
+            self._check_has_documents,
+            {
+                True: "parse_documents",
+                False: "retrieve_documents"
+            }
+        )
+        
+        # 添加其他边
+        workflow.add_edge("parse_documents", "process_documents")  # 文档解析后进行处理
+        workflow.add_edge("process_documents", "retrieve_documents")  # 处理完成后可以检索
         workflow.add_edge("retrieve_documents", "filter_relevance")
         workflow.add_edge("filter_relevance", "rerank_documents")
         workflow.add_edge("rerank_documents", "generate_answer")
         workflow.add_edge("generate_answer", "store_qa_pair")
         workflow.add_edge("store_qa_pair", END)
-        
-        # 添加条件边（错误处理）
-        workflow.add_conditional_edges(
-            "classify_question",
-            self._check_error,
-            {
-                "error": "error_handler",
-                "continue": "retrieve_documents"
-            }
-        )
         
         return workflow
     
@@ -72,12 +73,13 @@ class RAGWorkflow:
         
         try:
             classifier = QuestionClassifierNode()
-            result_state = await classifier({"question": state.question})
+            # 直接调用分类器而不是通过字典传递
+            classification_result = await classifier.classify(state.question)
             
             # 更新状态
-            state.classification = result_state.get('classification', 'simple')
-            state.target_model = result_state.get('target_model', 'flash')
-            state.classification_confidence = result_state.get('classification_confidence', 0.0)
+            state.classification = classification_result.get('classification', 'simple')
+            state.target_model = classification_result.get('target_model', 'flash')
+            state.classification_confidence = classification_result.get('confidence', 0.0)
             
             state.node_timestamps['classify_question'] = time.time() - start_time
             logger.info(f"Question classified as {state.classification}")
@@ -105,11 +107,14 @@ class RAGWorkflow:
                     import os
                     file_ext = os.path.splitext(file_path)[1].lower()
                     
-                    # 获取对应的解析器
-                    parser = DocumentParserFactory.get_parser(file_ext)
-                    if not parser:
+                    # 获取对应的解析器类
+                    parser_cls = DocumentParserFactory.get_parser(file_ext)
+                    if not parser_cls:
                         logger.warning(f"No parser found for extension: {file_ext}")
                         continue
+                    
+                    # 创建解析器实例
+                    parser = parser_cls()
                     
                     # 解析文档
                     parsed_doc = await parser.parse(file_path)
@@ -137,17 +142,26 @@ class RAGWorkflow:
                         
                     # 如果是FAQ文档，提取问答对
                     if getattr(state, 'is_faq', False):
-                        faq_pairs.extend(self._extract_faq_pairs(chunk.content, parsed_doc.document_id))
+                        # 注意：这里应该遍历所有chunks而不是只用最后一个chunk
+                        for chunk in parsed_doc.chunks:
+                            faq_pairs.extend(self._extract_faq_pairs(chunk.content, parsed_doc.document_id))
                         
                 except Exception as e:
                     logger.error(f"Failed to parse document {file_path}: {e}")
                     continue
             
-            state.parsed_documents = parsed_documents
-            state.document_chunks = document_chunks
-            state.faq_pairs = faq_pairs  # 存储FAQ问答对
+            # 一次性更新所有状态字段
+            updates = {
+                'parsed_documents': parsed_documents,
+                'document_chunks': document_chunks,
+                'faq_pairs': faq_pairs,
+                'node_timestamps': {**state.node_timestamps, 'parse_documents': time.time() - start_time}
+            }
             
-            state.node_timestamps['parse_documents'] = time.time() - start_time
+            # 更新状态
+            for key, value in updates.items():
+                setattr(state, key, value)
+            
             logger.info(f"Parsed {len(parsed_documents)} documents into {len(document_chunks)} chunks")
             if faq_pairs:
                 logger.info(f"Extracted {len(faq_pairs)} FAQ pairs")
@@ -158,6 +172,75 @@ class RAGWorkflow:
             logger.error(f"Error in document parsing: {e}")
             state.error = f"Document parsing failed: {str(e)}"
             state.error_details = {"node": "parse_documents", "error": str(e)}
+            return state
+    
+    async def _process_documents_node(self, state: RAGState) -> RAGState:
+        """文档处理节点 - 向量化并存储文档块"""
+        start_time = time.time()
+        
+        try:
+            if not state.document_chunks:
+                logger.info("No document chunks to process")
+                state.node_timestamps['process_documents'] = time.time() - start_time
+                return state
+            
+            # 获取embedding提供者
+            embedding_manager = get_embedding_manager()
+            embedding_provider = await embedding_manager.get_provider()
+            
+            # 获取向量存储提供者
+            vector_store_manager = get_vector_store_manager()
+            vector_store = await vector_store_manager.get_provider()
+            
+            # 批量向量化文档块
+            processed_chunks = []
+            vector_documents = []
+            
+            for chunk_data in state.document_chunks:
+                try:
+                    # 向量化chunk内容
+                    embedding = await embedding_provider.embed_text(chunk_data['content'])
+                    
+                    # 创建向量文档对象
+                    from ..providers.base import VectorDocument
+                    vector_doc = VectorDocument(
+                        id=chunk_data['chunk_id'],
+                        content=chunk_data['content'],
+                        embedding=embedding,
+                        metadata=chunk_data['metadata'],
+                        collection=state.collection_name
+                    )
+                    
+                    vector_documents.append(vector_doc)
+                    processed_chunks.append(chunk_data)
+                    
+                except Exception as e:
+                    logger.warning(f"Failed to process chunk {chunk_data['chunk_id']}: {e}")
+                    continue
+            
+            # 批量存储到向量库
+            if vector_documents:
+                try:
+                    stored_ids = await vector_store.add_documents(
+                        documents=vector_documents,
+                        collection_name=state.collection_name
+                    )
+                    logger.info(f"Stored {len(stored_ids)} document chunks to vector store")
+                except Exception as e:
+                    logger.error(f"Failed to store documents to vector store: {e}")
+                    # 存储失败不影响流程继续
+            
+            # 更新状态
+            state.processed_chunks = processed_chunks
+            state.node_timestamps['process_documents'] = time.time() - start_time
+            
+            logger.info(f"Processed {len(processed_chunks)} document chunks")
+            return state
+            
+        except Exception as e:
+            logger.error(f"Error in document processing: {e}")
+            state.error = f"Document processing failed: {str(e)}"
+            state.error_details = {"node": "process_documents", "error": str(e)}
             return state
     
     async def _retrieve_documents_node(self, state: RAGState) -> RAGState:
@@ -280,7 +363,8 @@ class RAGWorkflow:
                 reranked_docs.append(reranked_doc)
             
             state.reranked_documents = reranked_docs
-            state.rerank_scores = rerank_result.scores
+            # 转换numpy类型为Python原生类型以避免序列化问题
+            state.rerank_scores = [float(score) for score in rerank_result.scores]
             
             state.node_timestamps['rerank_documents'] = time.time() - start_time
             logger.info(f"Reranked {len(reranked_docs)} documents")
@@ -291,7 +375,7 @@ class RAGWorkflow:
             logger.error(f"Error in document reranking: {e}")
             # 出错时使用过滤后的文档
             state.reranked_documents = state.filtered_documents
-            state.rerank_scores = [0.0] * len(state.filtered_documents)
+            state.rerank_scores = [0.0] * len(state.filtered_documents)  # Python float类型
             return state
     
     async def _generate_answer_node(self, state: RAGState) -> RAGState:
@@ -344,6 +428,10 @@ class RAGWorkflow:
                 
                 state.answer = response.content
                 state.usage_stats = response.usage or {}
+                            
+                # 调试日志：确认答案已生成
+                logger.info(f"Generated answer length: {len(state.answer) if state.answer else 0}")
+                logger.info(f"Answer preview: {state.answer[:100] if state.answer else 'None'}")
             
             # 记录答案来源（增强版：支持chunk级别追踪和高亮标记）
             sources = []
@@ -450,6 +538,10 @@ class RAGWorkflow:
         logger.error(f"Workflow error: {state.error}")
         state.node_timestamps['error_handler'] = time.time()
         return state
+    
+    def _check_has_documents(self, state: RAGState) -> bool:
+        """检查是否有待处理的文档"""
+        return bool(state.uploaded_files)
     
     def _check_error(self, state: RAGState) -> str:
         """检查是否有错误"""
@@ -643,14 +735,27 @@ class RAGWorkflow:
     
     async def run(self, initial_state: Dict[str, Any]) -> RAGState:
         """运行工作流"""
+        # 过滤掉RAGState不接受的字段
+        valid_fields = {field.name for field in RAGState.__dataclass_fields__.values()}
+        filtered_initial_state = {k: v for k, v in initial_state.items() if k in valid_fields}
+        
         # 创建初始状态
-        state = RAGState(**initial_state)
+        state = RAGState(**filtered_initial_state)
         
         # 编译工作流
         app = self.workflow.compile(checkpointer=self.checkpointer)
         
+        # 添加必要的配置键以满足checkpointer要求
+        config = {
+            "configurable": {
+                "thread_id": "default_thread",
+                "checkpoint_ns": "rag_workflow",
+                "checkpoint_id": None
+            }
+        }
+        
         # 运行工作流
-        final_state_dict = await app.ainvoke(state.to_dict())
+        final_state_dict = await app.ainvoke(state.to_dict(), config=config)
         
         # 转换回状态对象
         return RAGState.from_dict(final_state_dict)
