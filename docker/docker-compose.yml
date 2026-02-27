@@ -1,0 +1,78 @@
+services:
+  # API服务
+  api:
+    build: 
+      context: ..
+      dockerfile: docker/Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      - APP_ENV=production
+      - LOG_LEVEL=INFO
+      - POSTGRES_HOST=postgres
+      - POSTGRES_PORT=5432
+      - POSTGRES_DB=knowledge_hub
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=postgres_password
+      - ELASTICSEARCH_HOST=http://elasticsearch:9200
+      - ELASTICSEARCH_USER=elastic
+      - ELASTICSEARCH_PASSWORD=elastic_password
+      - VECTOR_STORE_PROVIDER=chroma  # 默认使用chroma
+      # 检索配置
+      - RETRIEVAL_TOP_K=5
+      - RETRIEVAL_SIMILARITY_THRESHOLD=0.3
+      - RETRIEVAL_DIVERSITY_WEIGHT=0.1
+    depends_on:
+      - postgres
+      - elasticsearch
+    volumes:
+      - ./data:/app/data
+      - ./logs:/app/logs
+      - ./models:/app/models
+    command: ["python", "-m", "src.knowledge_hub_ai.api.simple_app"]
+    restart: unless-stopped
+    networks:
+      - knowledgehub-network
+
+  # PostgreSQL数据库 (使用pgvector官方镜像)
+  postgres:
+    image: pgvector/pgvector:pg15
+    environment:
+      - POSTGRES_DB=knowledge_hub
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=postgres_password
+      - POSTGRES_INITDB_ARGS=--locale=en_US.UTF-8
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ../docker/init-scripts:/docker-entrypoint-initdb.d
+    ports:
+      - "5432:5432"
+    restart: unless-stopped
+    networks:
+      - knowledgehub-network
+
+  # Elasticsearch
+  elasticsearch:
+    image: elasticsearch:8.15.0
+    environment:
+      - discovery.type=single-node
+      - ES_JAVA_OPTS=-Xms1g -Xmx2g
+      - xpack.security.enabled=false
+      - ingest.geoip.downloader.enabled=false
+      - cluster.routing.allocation.disk.threshold_enabled=false
+    volumes:
+      - elasticsearch_data:/usr/share/elasticsearch/data
+    ports:
+      - "9200:9200"
+      - "9300:9300"
+    restart: unless-stopped
+    networks:
+      - knowledgehub-network
+
+volumes:
+  postgres_data:
+  elasticsearch_data:
+
+networks:
+  knowledgehub-network:
+    driver: bridge

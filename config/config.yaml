@@ -1,0 +1,204 @@
+# 企业知识库问答系统配置文件
+
+# 应用基本配置
+app:
+  name: "KnowledgeHubAI"
+  version: "1.0.0"
+  debug: false
+  log_level: "INFO"
+  timezone: "Asia/Shanghai"
+
+# API配置
+api:
+  host: "0.0.0.0"
+  port: 8000
+  workers: 4
+  timeout: 300
+  max_upload_size: "50MB"
+  cors_origins:
+    - "http://localhost:3000"
+    - "http://localhost:8000"
+
+# 数据库配置
+database:
+  postgresql:
+    host: "localhost"
+    port: 5432
+    database: "knowledge_hub"
+    username: "postgres"
+    password: "postgres"
+    pool_size: 20
+    max_overflow: 10
+  
+  elasticsearch:
+    hosts:
+      - "http://localhost:9200"
+    username: "elastic"
+    password: "changeme"
+    timeout: 30
+    max_retries: 3
+    retry_on_timeout: true
+
+# 向量存储配置
+vector_store:
+  provider: "${VECTOR_STORE_PROVIDER:-chroma}"  # pgvector 或 chroma，默认chroma
+  pgvector:
+    table_name: "document_embeddings"
+    distance_strategy: "cosine"  # cosine, euclidean, dot_product
+    checkpoint_table: "conversation_checkpoints"  # 短期记忆存储表
+  chroma:
+    persist_directory: "./data/chroma"
+    collection_name: "knowledge_base"
+
+# 模型配置
+models:
+  llm:
+    provider: "qwen"  # qwen, gemini, claude 或 mock
+    qwen:
+      api_key: "${QWEN_API_KEY}"
+      base_url: "https://dashscope.aliyuncs.com/api/v1"
+      models:
+        flash: "qwen3.5-flash"    # 简单问题模型
+        max: "qwen3-max"          # 复杂问题模型
+      default_model: "qwen3.5-flash"
+      temperature: 0.7
+      max_tokens: 2048
+    
+    gemini:
+      api_key: "${GEMINI_API_KEY}"
+      base_url: "https://generativelanguage.googleapis.com/v1beta"
+      models:
+        flash: "gemini-3.1-pro-preview"    # 简单问题模型
+        max: "gemini-3-flash-preview"      # 复杂问题模型
+      default_model: "gemini-3.1-pro-preview"
+      temperature: 0.7
+      max_tokens: 2048
+    
+    claude:
+      api_key: "${CLAUDE_API_KEY}"
+      base_url: "https://api.anthropic.com/v1"
+      models:
+        flash: "claude-haiku-4.5"    # 简单问题模型
+        max: "claude-opus-4.6"       # 复杂问题模型
+      default_model: "claude-haiku-4.5"
+      temperature: 0.7
+      max_tokens: 2048
+    
+    mock:
+      responses:
+        greeting: "您好！我是企业知识库助手，有什么可以帮助您的吗？"
+        fallback: "抱歉，我暂时无法回答这个问题。"
+      delay_range: [0.1, 0.5]
+
+  embedding:
+    provider: "sentence_transformers"  # sentence_transformers 或 openai
+    sentence_transformers:
+      model_name: "sentence-transformers/all-MiniLM-L6-v2"
+      cache_folder: "./models/embeddings"
+      normalize_embeddings: true
+    openai:
+      api_key: "${OPENAI_API_KEY}"
+      model_name: "text-embedding-ada-002"
+    dimension: 384
+    batch_size: 32
+
+  rerank:
+    provider: "cohere"  # cohere 或 sentence_transformers
+    cohere:
+      api_key: "${COHERE_API_KEY}"
+      model_name: "rerank-multilingual-v2.0"
+    sentence_transformers:
+      model_name: "cross-encoder/ms-marco-MiniLM-L-6-v2"
+    top_k: 10
+
+# 文档处理配置
+document_processing:
+  chunk_size: 512
+  chunk_overlap: 50
+  separators: ["\n\n", "\n", " ", ""]
+  supported_formats: [".pdf", ".docx", ".pptx", ".xlsx", ".txt", ".md"]
+  
+  pdf:
+    extract_images: false
+    ocr_enabled: false
+    
+  word:
+    extract_tables: true
+    preserve_formatting: true
+    
+  excel:
+    read_all_sheets: true
+    max_rows_per_sheet: 1000
+
+# 问答流程配置
+qa_pipeline:
+  question_classifier:
+    threshold: 0.7  # 问题复杂度阈值
+    simple_keywords: ["是什么", "怎么做", "哪里", "什么时候", "多少"]
+    complex_keywords: ["分析", "比较", "原因", "影响", "策略", "方案"]
+  
+  retrieval:
+    top_k: "${RETRIEVAL_TOP_K:-5}"  # 从环境变量读取，默认5
+    similarity_threshold: "${RETRIEVAL_SIMILARITY_THRESHOLD:-0.3}"  # 相似度阈值
+    diversity_weight: "${RETRIEVAL_DIVERSITY_WEIGHT:-0.1}"  # 多样性权重
+    
+  relevance_filter:
+    enabled: true
+    threshold: 0.6  # 相关度过滤阈值
+    min_results: 1
+    
+  answer_generation:
+    max_context_length: 4000
+    citation_required: true
+    stream_response: true
+
+# 监控配置
+monitoring:
+  phoenix:
+    enabled: true
+    endpoint: "http://localhost:6006"
+    project_name: "knowledge-hub-ai"
+    local_mode: true  # 本地Python包运行，而非Docker
+    
+  prometheus:
+    enabled: true
+    port: 9090
+    
+  logging:
+    level: "INFO"
+    format: "json"
+    file_path: "./logs/app.log"
+    rotation: "daily"
+    retention_days: 30
+
+# 缓存配置
+cache:
+  memory:
+    max_size: 1000
+    ttl: 1800  # 30分钟
+
+# 安全配置
+security:
+  jwt_secret: "${JWT_SECRET}"
+  token_expire_hours: 24
+  rate_limit:
+    requests_per_minute: 60
+    burst_limit: 10
+  allowed_ips: []
+  ssl_enabled: false
+
+# 性能配置
+performance:
+  async_workers: 10
+  batch_processing: true
+  max_concurrent_requests: 100
+  timeout_seconds: 120
+
+# 存储路径配置
+storage:
+  uploads: "./data/uploads"
+  vectors: "./data/vectors"
+  documents: "./data/documents"
+  temp: "./data/temp"
+  logs: "./logs"
+  models: "./models"

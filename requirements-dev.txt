@@ -1,0 +1,26 @@
+# 开发依赖
+-r requirements.txt
+
+# 测试工具
+pytest>=7.4.0
+pytest-asyncio>=0.21.0
+pytest-cov>=4.1.0
+pytest-mock>=3.11.0
+pytest-html>=4.1.0
+httpx>=0.25.0
+responses>=0.25.0
+factory-boy>=3.3.0
+
+# 代码质量
+black>=23.0.0
+flake8>=6.0.0
+mypy>=1.5.0
+pre-commit>=3.4.0
+bandit>=1.7.0
+safety>=2.4.0
+
+# 文档工具
+mkdocs>=1.5.0
+mkdocs-material>=9.4.0
+mkdocstrings>=0.24.0
+mkdocs-gen-files>=0.5.0z
